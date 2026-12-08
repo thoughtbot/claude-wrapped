@@ -2,6 +2,8 @@
 
 Your year with Claude Code, as a set of slides.
 
+[See the demo](https://thoughtbot.github.io/claude-wrapped/), which shows example data.
+
 ![The final slide of Claude Wrapped, with example data](screenshot.png)
 
 ## Usage
@@ -12,7 +14,7 @@ You need Ruby 2.6 or later. The script uses no gems.
 git clone https://github.com/thoughtbot/claude-wrapped.git
 cd claude-wrapped
 bin/claude-wrapped > wrapped.json
-open wrapped.html
+open index.html
 ```
 
 Then drop `wrapped.json` on the page. Until you load a file, the page shows example data.
@@ -29,11 +31,11 @@ The script reads `~/.claude` and the git repos among your Claude projects. It se
 
 ## How it works
 
-- `bin/claude-wrapped` gathers the data. `wrapped.html` presents it. `schema.json` defines the file between them.
+- `bin/claude-wrapped` gathers the data. `index.html` presents it. `schema.json` defines the file between them.
 - Prompts and times come from `~/.claude/history.jsonl`, for the whole year.
 - Tools, models and tokens come from the session transcripts. Claude Code removes old transcripts, so this part often covers less than the year.
 - Commits are your non-merge commits in those repos. A commit counts once when a rebase or a squash merge made a copy of it.
-- The cost on the tokens slide is an estimate at the Claude API list prices. The prices are in `API_PRICES` in `wrapped.html`.
+- The cost on the tokens slide is an estimate at the Claude API list prices. The prices are in `API_PRICES` in `index.html`.
 - The page makes the music itself, so there are no audio files.
 
 ## Tests

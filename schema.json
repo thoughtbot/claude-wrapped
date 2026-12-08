@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Claude Wrapped data, version 1",
-  "description": "The contract between `bin/claude-wrapped` (gather) and `wrapped.html` (present). The file holds totals and labels only. It holds no prompt text and no file paths. The labels are names the person chose: project folders, repos, skills, tools, slash commands, and single words from prompts. A label has 100 characters at most. All times are local time. Weekday arrays start on Monday. Ranked lists are sorted by count, highest first.",
+  "description": "The contract between `bin/claude-wrapped` (gather) and `index.html` (present). The file holds totals and labels only. It holds no prompt text and no file paths. The labels are names the person chose: project folders, repos, skills, tools, slash commands, and single words from prompts. A label has 100 characters at most. All times are local time. Weekday arrays start on Monday. Ranked lists are sorted by count, highest first.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "year", "generated_at", "volume", "projects", "rhythm", "voice", "setup", "tools", "models", "git"],

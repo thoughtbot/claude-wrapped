@@ -20,7 +20,7 @@ class GatherTest < Minitest::Test
   end
 
   def test_schema_checker_accepts_the_example_and_rejects_a_broken_document
-    page = File.read(File.join(ROOT, "wrapped.html"))
+    page = File.read(File.join(ROOT, "index.html"))
     example = JSON.parse(page[%r{<script type="application/json" id="example-data">(.*?)</script>}m, 1])
     too_long = example.merge("projects" => [example["projects"][0].merge("name" => "a" * 101)])
     assert_equal ["$.projects[0].name is longer than 100 characters"], SchemaChecker.new(SCHEMA).errors(too_long)

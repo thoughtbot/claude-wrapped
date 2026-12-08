@@ -52,6 +52,7 @@ ul, ol { list-style: none; }
   padding: 9px 11px;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
 }
 .button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--button-shadow, var(--sun)); }
 .button:disabled { opacity: 0.35; cursor: default; }
@@ -66,7 +67,7 @@ ul, ol { list-style: none; }
 .progress { display: flex; gap: 4px; }
 .progress span { flex: 1; height: 4px; background: rgb(255 248 234 / 0.25); }
 .progress span.is-done { background: var(--sun); }
-.controls { display: flex; align-items: center; gap: 10px; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .brand { font: 400 16px/1 var(--font-display); margin-right: auto; display: none; }
 .controls .sound-button { margin-left: auto; }
 
@@ -317,6 +318,7 @@ ul, ol { list-style: none; }
   <div class="controls">
     <span class="brand">Claude Wrapped</span>
     <button class="button js-open-file" type="button">Open your wrapped.json</button>
+    <a class="button" href="https://github.com/thoughtbot/claude-wrapped#usage">Make your own</a>
     <button class="button sound-button" id="sound-button" type="button" aria-pressed="false" title="Press M to turn the music on or off">Sound: off</button>
     <input id="file-input" type="file" accept=".json,application/json" hidden>
   </div>
