@@ -178,6 +178,7 @@ ul, ol { list-style: none; }
 .lede { max-width: 46ch; font-size: 1.05em; overflow-wrap: anywhere; }
 .lede strong, .note strong { font-weight: 700; }
 .note { font-size: 0.88em; max-width: 60ch; }
+.share-line { max-width: none; }
 
 .facts { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .facts.is-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1003,18 +1004,23 @@ function summaryTile(value, label) {
   return `<li><strong${sizeClass}>${escapeHtml(value)}</strong><span>${escapeHtml(label)}</span></li>`;
 }
 
-function summarySlide(data, isExample) {
+function summaryNumbers(data) {
   const { volume, rhythm, voice, tools, models, git } = data;
-  const tiles = [
-    summaryTile(formatNumber(volume.prompts), 'prompts'),
-    summaryTile(formatNumber(volume.active_days), 'active days'),
-    summaryTile(countOf(rhythm.longest_streak.days, 'day'), 'longest streak')
+  const numbers = [
+    { value: formatNumber(volume.prompts), label: 'prompts' },
+    { value: formatNumber(volume.active_days), label: 'active days' },
+    { value: countOf(rhythm.longest_streak.days, 'day'), label: 'longest streak' }
   ];
-  if (data.projects.length > 0) tiles.push(summaryTile(data.projects[0].name, 'top project'));
-  if (voice.one_word_prompts.length > 0) tiles.push(summaryTile(voice.one_word_prompts[0].name, 'favourite one-word prompt'));
-  if (git && git.commits > 0) tiles.push(summaryTile(formatNumber(git.commits), 'commits'));
-  if (models) tiles.push(summaryTile(formatCompact(models.tokens.total), 'tokens'));
-  if (tools) tiles.push(summaryTile(formatNumber(tools.total_calls), 'tool calls'));
+  if (data.projects.length > 0) numbers.push({ value: data.projects[0].name, label: 'top project' });
+  if (voice.one_word_prompts.length > 0) numbers.push({ value: voice.one_word_prompts[0].name, label: 'favourite one-word prompt' });
+  if (git && git.commits > 0) numbers.push({ value: formatNumber(git.commits), label: 'commits' });
+  if (models) numbers.push({ value: formatCompact(models.tokens.total), label: 'tokens' });
+  if (tools) numbers.push({ value: formatNumber(tools.total_calls), label: 'tool calls' });
+  return numbers;
+}
+
+function summarySlide(data, isExample) {
+  const tiles = summaryNumbers(data).map((number) => summaryTile(number.value, number.label));
   return {
     name: 'Summary',
     theme: 'theme-ink slide-summary',
@@ -1023,8 +1029,137 @@ function summarySlide(data, isExample) {
       ${hero(pickArchetype(data).name)}
       <ul class="summary-tiles">${tiles.join('')}</ul>
     </div>
-    <p class="note">That was your year. Take a screenshot and share it.</p>`
+    <p class="note share-line">That was your year. <button class="button js-share" type="button">Share it as an image</button> <span id="share-status" role="status"></span></p>`
   };
+}
+
+const SHARE_IMAGE_WIDTH = 1080;
+const SHARE_IMAGE_HEIGHT = 1350;
+const TILE_COLOURS = ['--sun', '--pink', '--mint', '--lilac', '--tomato', '--cobalt'];
+
+function pageColour(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function fontThatFits(context, text, family, largestSize, width) {
+  context.font = `${largestSize}px ${family}`;
+  const size = Math.min(largestSize, largestSize * width / context.measureText(text).width);
+  return `${size}px ${family}`;
+}
+
+function drawSummaryImage(data, isExample) {
+  const displayFont = pageColour('--font-display');
+  const bodyFont = pageColour('--font-body');
+  const ink = pageColour('--ink');
+  const paper = pageColour('--paper');
+  const numbers = summaryNumbers(data);
+  const canvas = document.createElement('canvas');
+  canvas.width = SHARE_IMAGE_WIDTH;
+  canvas.height = SHARE_IMAGE_HEIGHT;
+  const context = canvas.getContext('2d');
+  context.textBaseline = 'alphabetic';
+
+  const card = { x: 60, width: 960, padding: 40 };
+  const tile = { height: 150, gap: 16, border: 6 };
+  tile.width = (card.width - 2 * card.padding - tile.gap) / 2;
+  const tileRows = Math.ceil(numbers.length / 2);
+  const tilesTop = 290;
+  card.height = tilesTop + tileRows * (tile.height + tile.gap) - tile.gap + card.padding;
+  const linkHeight = 90;
+  card.y = (SHARE_IMAGE_HEIGHT - card.height - linkHeight) / 2;
+
+  context.fillStyle = ink;
+  context.fillRect(0, 0, SHARE_IMAGE_WIDTH, SHARE_IMAGE_HEIGHT);
+  context.fillStyle = pageColour('--sun');
+  context.fillRect(card.x + 18, card.y + 18, card.width, card.height);
+  context.fillStyle = paper;
+  context.fillRect(card.x, card.y, card.width, card.height);
+
+  const left = card.x + card.padding;
+  const innerWidth = card.width - 2 * card.padding;
+  context.fillStyle = ink;
+  context.font = `700 32px ${bodyFont}`;
+  context.fillText(`> Claude Wrapped ${data.year}`, left, card.y + 84);
+  if (isExample) {
+    const stampWidth = context.measureText('Example data').width + 32;
+    context.save();
+    context.translate(left + innerWidth - stampWidth / 2, card.y + 72);
+    context.rotate(-3 * Math.PI / 180);
+    context.fillStyle = pageColour('--tomato');
+    context.fillRect(-stampWidth / 2, -28, stampWidth, 56);
+    context.strokeStyle = ink;
+    context.lineWidth = 4;
+    context.strokeRect(-stampWidth / 2, -28, stampWidth, 56);
+    context.fillStyle = ink;
+    context.textAlign = 'center';
+    context.fillText('Example data', 0, 11);
+    context.restore();
+  }
+
+  const archetypeName = pickArchetype(data).name;
+  context.font = fontThatFits(context, archetypeName, displayFont, 130, innerWidth);
+  const heroShadow = parseFloat(context.font) * 0.05;
+  context.fillStyle = pageColour('--pink');
+  context.fillText(archetypeName, left + heroShadow, card.y + 232 + heroShadow);
+  context.fillStyle = ink;
+  context.fillText(archetypeName, left, card.y + 232);
+
+  numbers.forEach((number, index) => {
+    const x = left + (index % 2) * (tile.width + tile.gap);
+    const y = card.y + tilesTop + Math.floor(index / 2) * (tile.height + tile.gap);
+    const colourName = TILE_COLOURS[index % TILE_COLOURS.length];
+    context.fillStyle = pageColour(colourName);
+    context.fillRect(x, y, tile.width, tile.height);
+    context.strokeStyle = ink;
+    context.lineWidth = tile.border;
+    context.strokeRect(x + tile.border / 2, y + tile.border / 2, tile.width - tile.border, tile.height - tile.border);
+    context.fillStyle = colourName === '--cobalt' ? paper : ink;
+    context.font = fontThatFits(context, number.value, displayFont, 58, tile.width - 56);
+    context.fillText(number.value, x + 28, y + 80);
+    context.font = `500 24px ${bodyFont}`;
+    context.fillText(number.label, x + 28, y + 120);
+  });
+
+  context.fillStyle = paper;
+  context.font = `500 28px ${bodyFont}`;
+  context.fillText('thoughtbot.github.io/claude-wrapped', card.x, card.y + card.height + 18 + linkHeight - 20);
+  return canvas;
+}
+
+function downloadImage(file) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function shareSummaryImage() {
+  const { data, isExample } = shownStory;
+  const status = document.getElementById('share-status');
+  const canvas = drawSummaryImage(data, isExample);
+  const image = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  const file = new File([image], `claude-wrapped-${data.year}.png`, { type: 'image/png' });
+
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: `Claude Wrapped ${data.year}` });
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+    }
+  }
+  if (navigator.clipboard && window.ClipboardItem) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })]);
+      status.textContent = 'The image is on your clipboard.';
+      return;
+    } catch {
+      // A browser can refuse the clipboard after the wait for the image, so the download below is the last resort.
+    }
+  }
+  downloadImage(file);
+  status.textContent = 'The image is in your downloads.';
 }
 
 const deck = document.getElementById('deck');
@@ -1034,7 +1169,10 @@ const previousButton = document.getElementById('previous-button');
 const nextButton = document.getElementById('next-button');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+let shownStory;
+
 function renderStory(data, isExample) {
+  shownStory = { data, isExample };
   const slides = [
     introSlide(data, isExample),
     volumeSlide(data),
@@ -1148,6 +1286,7 @@ function loadWrappedFile(file) {
 
 document.addEventListener('click', (event) => {
   if (event.target.closest('.js-open-file')) fileInput.click();
+  if (event.target.closest('.js-share')) shareSummaryImage();
 });
 fileInput.addEventListener('change', () => {
   if (fileInput.files.length > 0) loadWrappedFile(fileInput.files[0]);

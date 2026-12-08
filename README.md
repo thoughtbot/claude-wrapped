@@ -22,6 +22,7 @@ Then drop `wrapped.json` on the page. Until you load a file, the page shows exam
 - `--year YYYY` selects a year. The default is the current year.
 - `--claude-dir PATH` selects a directory other than `~/.claude`.
 - The `m` key or the sound button turns the music off and on.
+- The share button on the last slide makes an image of your summary. It opens the share sheet of your device, or copies the image, or downloads it.
 
 ## What the file holds
 
