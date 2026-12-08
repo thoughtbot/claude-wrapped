@@ -5,6 +5,7 @@ require "date"
 require "json"
 require "open3"
 require "optparse"
+require "rbconfig"
 require "time"
 
 WORD = /\A[\p{L}'’]+\z/.freeze
@@ -26,11 +27,24 @@ AssistantEvent = Struct.new(:time, :message_id, :model, :usage, :tool_calls)
 ToolCall = Struct.new(:id, :name, :skill)
 Commit = Struct.new(:sha, :authored_at, :date, :subject, :lines_added, :lines_deleted, :repository)
 
+PAGE = File.expand_path("../index.html", __dir__)
+PAGE_WITH_OWN_DATA = "my-wrapped.html"
+EXAMPLE_DATA_TAG = '<script type="application/json" id="example-data">'
+NEXT_STEP = <<~TEXT
+
+  Next step: the page does not read wrapped.json by itself.
+  Open index.html, click "Open your wrapped.json" and select the file.
+  Until you do this, the page shows example data.
+  To skip this step, run bin/claude-wrapped --open instead.
+TEXT
+
 def main
   year = Time.now.year
   claude_dir = File.expand_path("~/.claude")
+  open_page = false
   OptionParser.new do |options|
-    options.banner = "Usage: claude-wrapped [--year YYYY] [--claude-dir PATH]"
+    options.banner = "Usage: claude-wrapped [--open] [--year YYYY] [--claude-dir PATH]"
+    options.on("--open") { open_page = true }
     options.on("--year YYYY", Integer) { |value| year = value }
     options.on("--claude-dir PATH") { |value| claude_dir = File.expand_path(value) }
   end.parse!
@@ -40,7 +54,7 @@ def main
   assistant_events = read_assistant_events(claude_dir, year)
   commits = read_commits(prompts.map(&:project).uniq, year)
 
-  puts JSON.pretty_generate(shorten_labels(
+  wrapped = JSON.pretty_generate(shorten_labels(
     "version" => 1,
     "year" => year,
     "generated_at" => Date.today.iso8601,
@@ -53,6 +67,21 @@ def main
     "models" => models(assistant_events),
     "git" => git(commits)
   ))
+
+  if open_page
+    open_page_with(wrapped)
+  else
+    puts wrapped
+    warn NEXT_STEP
+  end
+end
+
+def open_page_with(wrapped)
+  # "<" is escaped so that a label cannot close the script element of the page.
+  own_data = %(<script type="application/json" id="own-data">#{wrapped.gsub("<", '\u003c')}</script>\n)
+  File.write(PAGE_WITH_OWN_DATA, File.read(PAGE).sub(EXAMPLE_DATA_TAG) { own_data + EXAMPLE_DATA_TAG })
+  puts "Wrote #{File.expand_path(PAGE_WITH_OWN_DATA)}"
+  system(RbConfig::CONFIG["host_os"].include?("darwin") ? "open" : "xdg-open", PAGE_WITH_OWN_DATA)
 end
 
 def shorten_labels(value)

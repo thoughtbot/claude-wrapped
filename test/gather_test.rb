@@ -284,6 +284,33 @@ class GatherTest < Minitest::Test
     end
   end
 
+  def test_the_script_tells_the_person_to_load_the_file_into_the_page
+    _output, error, _status = Open3.capture3(GIT_ENVIRONMENT, RbConfig.ruby, SCRIPT, "--year", "2025", "--claude-dir", FIXTURE)
+
+    assert_match(/click "Open your wrapped.json" and select the file/, error)
+  end
+
+  def test_open_writes_a_page_that_holds_the_data_and_opens_it
+    Dir.mktmpdir do |directory|
+      opened = File.join(directory, "opened")
+      %w[open xdg-open].each do |command|
+        File.write(File.join(directory, command), %(#!/bin/sh\necho "$1" > "#{opened}"\n))
+        File.chmod(0o755, File.join(directory, command))
+      end
+      environment = GIT_ENVIRONMENT.merge("PATH" => "#{directory}:#{ENV["PATH"]}")
+
+      output, error, status = Open3.capture3(environment, RbConfig.ruby, SCRIPT, "--open", "--year", "2025", "--claude-dir", File.join(self.class.workspace, "claude"), chdir: directory)
+
+      assert status.success?, error
+      page = File.read(File.join(directory, "my-wrapped.html"))
+      own_data = JSON.parse(page[%r{<script type="application/json" id="own-data">(.*?)</script>}m, 1])
+      assert_equal wrapped, own_data
+      assert_includes page, '<script type="application/json" id="example-data">'
+      assert_match(/Wrote .*my-wrapped\.html/, output)
+      assert_equal "my-wrapped.html\n", File.read(opened)
+    end
+  end
+
   def test_a_year_with_no_prompts_exits_with_a_message
     output, error, status = Open3.capture3(RbConfig.ruby, SCRIPT, "--year", "1999", "--claude-dir", FIXTURE)
 

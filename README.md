@@ -13,11 +13,12 @@ You need Ruby 2.6 or later. The script uses no gems.
 ```sh
 git clone https://github.com/thoughtbot/claude-wrapped.git
 cd claude-wrapped
-bin/claude-wrapped > wrapped.json
-open index.html
+bin/claude-wrapped --open
 ```
 
-Then drop `wrapped.json` on the page. Until you load a file, the page shows example data.
+This writes `my-wrapped.html`, a copy of the page with your data inside it, and opens it in your browser.
+
+To get only the data, run `bin/claude-wrapped > wrapped.json`. Then open `index.html` or [the demo](https://thoughtbot.github.io/claude-wrapped/), click "Open your wrapped.json" and select the file. The page does not read `wrapped.json` by itself, so it shows example data until you do this.
 
 - `--year YYYY` selects a year. The default is the current year.
 - `--claude-dir PATH` selects a directory other than `~/.claude`.
@@ -28,7 +29,7 @@ Then drop `wrapped.json` on the page. Until you load a file, the page shows exam
 
 The script reads `~/.claude` and the git repos among your Claude projects. It sends nothing over the network, and the page uploads nothing.
 
-`wrapped.json` holds totals and labels. It holds no prompt text and no file paths. The labels are the names of your project folders, repos, skills, tools and slash commands, and the single words that you use 3 times or more in prompts. Read the file before you share it.
+`wrapped.json` holds totals and labels, and `my-wrapped.html` holds the same data. It holds no prompt text and no file paths. The labels are the names of your project folders, repos, skills, tools and slash commands, and the single words that you use 3 times or more in prompts. Read the file before you share it. Git ignores both files.
 
 ## How it works
 

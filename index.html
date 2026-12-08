@@ -1501,6 +1501,8 @@ document.addEventListener('keydown', (event) => {
 });
 
 renderStory(EXAMPLE_DATA, true);
+const ownData = document.getElementById('own-data');
+if (ownData) loadWrappedText(ownData.textContent);
 </script>
 </body>
 </html>
