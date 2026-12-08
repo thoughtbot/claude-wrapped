@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Claude Wrapped data, version 1",
+  "description": "The contract between `bin/claude-wrapped` (gather) and `wrapped.html` (present). The file holds totals and labels only. It holds no prompt text and no file paths. The labels are names the person chose: project folders, repos, skills, tools, slash commands, and single words from prompts. A label has 100 characters at most. All times are local time. Weekday arrays start on Monday. Ranked lists are sorted by count, highest first.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "year", "generated_at", "volume", "projects", "rhythm", "voice", "setup", "tools", "models", "git"],
+  "properties": {
+    "version": { "const": 1 },
+    "year": { "type": "integer" },
+    "generated_at": { "type": "string", "description": "ISO 8601 date, e.g. 2026-12-08" },
+    "volume": {
+      "description": "From ~/.claude/history.jsonl, for the year.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompts", "sessions", "projects", "active_days", "prompts_by_month", "busiest_day"],
+      "properties": {
+        "prompts": { "type": "integer" },
+        "sessions": { "type": "integer" },
+        "projects": { "type": "integer" },
+        "active_days": { "type": "integer" },
+        "prompts_by_month": { "$ref": "#/$defs/ints", "minItems": 12, "maxItems": 12 },
+        "busiest_day": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["date", "prompts"],
+          "properties": { "date": { "type": "string" }, "prompts": { "type": "integer" } }
+        }
+      }
+    },
+    "projects": {
+      "description": "Top 10 projects by prompts. `name` is the folder basename, with a worktree under `.claude/worktrees/` folded into its repo.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "prompts", "sessions"],
+        "properties": { "name": { "type": "string", "maxLength": 100 }, "prompts": { "type": "integer" }, "sessions": { "type": "integer" } }
+      }
+    },
+    "rhythm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompts_by_weekday", "prompts_by_hour", "longest_streak", "latest_prompt", "longest_session"],
+      "properties": {
+        "prompts_by_weekday": { "$ref": "#/$defs/ints", "minItems": 7, "maxItems": 7 },
+        "prompts_by_hour": { "$ref": "#/$defs/ints", "minItems": 24, "maxItems": 24 },
+        "longest_streak": {
+          "description": "Longest run of consecutive active days.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["days", "from", "to"],
+          "properties": { "days": { "type": "integer" }, "from": { "type": "string" }, "to": { "type": "string" } }
+        },
+        "latest_prompt": {
+          "description": "The latest prompt of a night. A night runs until 05:00.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["time", "date"],
+          "properties": { "time": { "type": "string", "description": "HH:MM" }, "date": { "type": "string" } }
+        },
+        "longest_session": {
+          "description": "The session with the most prompts. `hours` runs from its first prompt to its last.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["prompts", "hours", "project"],
+          "properties": { "prompts": { "type": "integer" }, "hours": { "type": "number" }, "project": { "type": "string", "maxLength": 100 } }
+        }
+      }
+    },
+    "voice": {
+      "description": "How the person writes prompts. Single words and slash command names only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["first_words", "one_word_prompts", "slash_commands", "question_share", "please", "thanks", "corrections", "typos"],
+      "properties": {
+        "first_words": { "$ref": "#/$defs/ranked", "description": "Top 15 first words, lowercased, each used 3 times or more." },
+        "one_word_prompts": { "$ref": "#/$defs/ranked", "description": "Top 10 prompts that are one word, lowercased, without trailing punctuation, each sent 3 times or more." },
+        "slash_commands": { "$ref": "#/$defs/ranked", "description": "Top 15, with the leading slash, each used 3 times or more." },
+        "question_share": { "type": "number", "description": "Share of prompts that contain a question mark, 0 to 1." },
+        "please": { "type": "integer", "description": "Number of prompts that contain please." },
+        "thanks": { "type": "integer", "description": "Number of prompts that contain thanks or thank." },
+        "corrections": {
+          "description": "Number of prompts that contain each word.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["no", "dont", "wait", "actually", "why"],
+          "properties": {
+            "no": { "type": "integer" },
+            "dont": { "type": "integer", "description": "Counts both dont and don't." },
+            "wait": { "type": "integer" },
+            "actually": { "type": "integer" },
+            "why": { "type": "integer" }
+          }
+        },
+        "typos": { "$ref": "#/$defs/ranked", "description": "Top 5 from a fixed list of common misspellings." }
+      }
+    },
+    "setup": {
+      "description": "What the person taught Claude: memories, skills, rules, and hooks under ~/.claude.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["memories", "skills", "rules_lines", "hooks"],
+      "properties": {
+        "memories": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "feedback", "project", "reference", "user"],
+          "properties": {
+            "total": { "type": "integer" },
+            "feedback": { "type": "integer" },
+            "project": { "type": "integer" },
+            "reference": { "type": "integer" },
+            "user": { "type": "integer" }
+          }
+        },
+        "skills": { "type": "integer", "description": "User skills in ~/.claude/skills." },
+        "rules_lines": { "type": "integer", "description": "Lines in ~/.claude/CLAUDE.md and the files it imports." },
+        "hooks": { "type": "integer" }
+      }
+    },
+    "tools": {
+      "description": "From the session transcripts. Null when there are no transcripts for the year.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["from", "to", "total_calls", "top", "skills", "subagents"],
+      "properties": {
+        "from": { "type": "string", "description": "Date of the first transcript event counted." },
+        "to": { "type": "string" },
+        "total_calls": { "type": "integer" },
+        "top": { "$ref": "#/$defs/ranked", "description": "Top 10 tools." },
+        "skills": { "$ref": "#/$defs/ranked", "description": "Top 10 skills run through the Skill tool." },
+        "subagents": { "type": "integer", "description": "Number of subagents started." }
+      }
+    },
+    "models": {
+      "description": "From the session transcripts, same date range as `tools`. Null when there are no transcripts.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["top", "tokens"],
+      "properties": {
+        "top": {
+          "description": "Models by share of assistant turns, main thread and subagents together, with the tokens of each model by kind. A cache write lasts 5 minutes or 1 hour.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "share", "input", "output", "cache_read", "cache_write_5m", "cache_write_1h"],
+            "properties": {
+              "name": { "type": "string", "maxLength": 100 },
+              "share": { "type": "number" },
+              "input": { "type": "integer", "description": "Input tokens that were not read from or written to the cache." },
+              "output": { "type": "integer" },
+              "cache_read": { "type": "integer" },
+              "cache_write_5m": { "type": "integer" },
+              "cache_write_1h": { "type": "integer" }
+            }
+          }
+        },
+        "tokens": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "output", "cache_read"],
+          "properties": { "total": { "type": "integer" }, "output": { "type": "integer" }, "cache_read": { "type": "integer" } }
+        }
+      }
+    },
+    "git": {
+      "description": "Non-merge commits by the person in the year, in the git repos among their Claude projects. Null when there are no such commits.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["commits", "repos", "top_repos", "busiest_day", "subject_first_words", "lines_added", "lines_deleted"],
+      "properties": {
+        "commits": { "type": "integer" },
+        "repos": { "type": "integer", "description": "Repos with at least one commit." },
+        "top_repos": { "$ref": "#/$defs/ranked", "description": "Top 5 repos by commits." },
+        "busiest_day": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["date", "commits"],
+          "properties": { "date": { "type": "string" }, "commits": { "type": "integer" } }
+        },
+        "subject_first_words": { "$ref": "#/$defs/ranked", "description": "Top 10 first words of commit subjects." },
+        "lines_added": { "type": "integer" },
+        "lines_deleted": { "type": "integer" }
+      }
+    }
+  },
+  "$defs": {
+    "ints": { "type": "array", "items": { "type": "integer" } },
+    "ranked": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "count"],
+        "properties": { "name": { "type": "string", "maxLength": 100 }, "count": { "type": "integer" } }
+      }
+    }
+  }
+}

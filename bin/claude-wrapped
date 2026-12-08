@@ -1,0 +1,370 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "date"
+require "json"
+require "open3"
+require "optparse"
+require "time"
+
+WORD = /\A[\p{L}'’]+\z/.freeze
+LONGEST_LABEL = 100
+TIMES_THAT_MAKE_A_HABIT = 3
+TRAILING_PUNCTUATION = /[.,!?:;]+\z/.freeze
+SLASH_COMMAND = %r{\A/[a-z][\w:-]*(?=\s|\z)}i.freeze
+WORKTREE_SUFFIX = %r{/\.claude/worktrees/.*}.freeze
+TYPOS = %w[
+  teh hte adn nad taht thta wiht thsi tihs waht jsut shoudl woudl coudl
+  becuase beacuse recieve seperate definately occured untill wich thier
+  alos aslo tehn yuo cna nto fiel flie chagne chnage tets funciton
+  fucntion retrun lenght widht heigth
+].freeze
+TYPO_PATTERN = /\b(?:#{TYPOS.join("|")})\b/.freeze
+
+Prompt = Struct.new(:text, :time, :project, :session)
+AssistantEvent = Struct.new(:time, :message_id, :model, :usage, :tool_calls)
+ToolCall = Struct.new(:id, :name, :skill)
+Commit = Struct.new(:sha, :authored_at, :date, :subject, :lines_added, :lines_deleted, :repository)
+
+def main
+  year = Time.now.year
+  claude_dir = File.expand_path("~/.claude")
+  OptionParser.new do |options|
+    options.banner = "Usage: claude-wrapped [--year YYYY] [--claude-dir PATH]"
+    options.on("--year YYYY", Integer) { |value| year = value }
+    options.on("--claude-dir PATH") { |value| claude_dir = File.expand_path(value) }
+  end.parse!
+
+  prompts = read_prompts(claude_dir, year)
+  abort "No prompts found for #{year} in #{claude_dir}/history.jsonl" if prompts.empty?
+  assistant_events = read_assistant_events(claude_dir, year)
+  commits = read_commits(prompts.map(&:project).uniq, year)
+
+  puts JSON.pretty_generate(shorten_labels(
+    "version" => 1,
+    "year" => year,
+    "generated_at" => Date.today.iso8601,
+    "volume" => volume(prompts),
+    "projects" => top_projects(prompts),
+    "rhythm" => rhythm(prompts),
+    "voice" => voice(prompts.map { |prompt| prompt.text.strip }),
+    "setup" => setup(claude_dir),
+    "tools" => tools(assistant_events),
+    "models" => models(assistant_events),
+    "git" => git(commits)
+  ))
+end
+
+def shorten_labels(value)
+  case value
+  when Hash then value.transform_values { |item| shorten_labels(item) }
+  when Array then value.map { |item| shorten_labels(item) }
+  when String then value[0, LONGEST_LABEL]
+  else value
+  end
+end
+
+def read_prompts(claude_dir, year)
+  history = File.join(claude_dir, "history.jsonl")
+  return [] unless File.exist?(history)
+
+  prompts = File.foreach(history).map { |line| parse_line(line) }.compact.map do |entry|
+    Prompt.new(
+      entry["display"],
+      Time.at(entry["timestamp"] / 1000.0),
+      entry["project"].sub(WORKTREE_SUFFIX, ""),
+      entry["sessionId"]
+    )
+  end
+  prompts.select { |prompt| prompt.time.year == year }
+end
+
+# Claude Code appends to these files while the script reads them, so the last
+# line can be incomplete.
+def parse_line(line)
+  JSON.parse(line)
+rescue JSON::ParserError
+  nil
+end
+
+def volume(prompts)
+  prompts_by_day = tally(prompts.map { |prompt| date(prompt.time) })
+  busiest_date, busiest_count = prompts_by_day.max_by { |_date, count| count }
+  prompts_by_month = tally(prompts.map { |prompt| prompt.time.month })
+
+  {
+    "prompts" => prompts.size,
+    "sessions" => prompts.map(&:session).uniq.size,
+    "projects" => prompts.map(&:project).uniq.size,
+    "active_days" => prompts_by_day.size,
+    "prompts_by_month" => (1..12).map { |month| prompts_by_month[month] },
+    "busiest_day" => { "date" => busiest_date, "prompts" => busiest_count }
+  }
+end
+
+def top_projects(prompts)
+  projects = prompts.group_by(&:project).map do |path, project_prompts|
+    {
+      "name" => File.basename(path),
+      "prompts" => project_prompts.size,
+      "sessions" => project_prompts.map(&:session).uniq.size
+    }
+  end
+  projects.sort_by { |project| [-project["prompts"], project["name"]] }.first(10)
+end
+
+def rhythm(prompts)
+  prompts_by_weekday = tally(prompts.map { |prompt| (prompt.time.wday + 6) % 7 })
+  prompts_by_hour = tally(prompts.map { |prompt| prompt.time.hour })
+  latest = prompts.map(&:time).max_by { |time| minutes_into_night(time) }
+
+  {
+    "prompts_by_weekday" => (0..6).map { |weekday| prompts_by_weekday[weekday] },
+    "prompts_by_hour" => (0..23).map { |hour| prompts_by_hour[hour] },
+    "longest_streak" => longest_streak(prompts),
+    "latest_prompt" => { "time" => latest.strftime("%H:%M"), "date" => date(latest) },
+    "longest_session" => longest_session(prompts)
+  }
+end
+
+def minutes_into_night(time)
+  (time.hour * 60 + time.min - 5 * 60) % (24 * 60)
+end
+
+def longest_streak(prompts)
+  active_days = prompts.map { |prompt| prompt.time.to_date }.uniq.sort
+  streak = active_days.slice_when { |day, next_day| next_day != day + 1 }.max_by(&:size)
+  { "days" => streak.size, "from" => streak.first.iso8601, "to" => streak.last.iso8601 }
+end
+
+def longest_session(prompts)
+  session_prompts = prompts.group_by(&:session).values.max_by(&:size)
+  times = session_prompts.map(&:time)
+  {
+    "prompts" => session_prompts.size,
+    "hours" => ((times.max - times.min) / 3600).round(1),
+    "project" => File.basename(session_prompts.first.project)
+  }
+end
+
+def voice(texts)
+  {
+    "first_words" => ranked(habits(texts.map { |text| word(text[/\S+/].to_s.downcase) }.compact), 15),
+    "one_word_prompts" => ranked(habits(texts.map { |text| word(text.downcase) }.compact), 10),
+    "slash_commands" => ranked(habits(texts.map { |text| text[SLASH_COMMAND] }.compact), 15),
+    "question_share" => (texts.count { |text| text.include?("?") }.to_f / texts.size).round(3),
+    "please" => mentions(texts, /\bplease\b/i),
+    "thanks" => mentions(texts, /\bthanks?\b/i),
+    "corrections" => {
+      "no" => mentions(texts, /\bno\b/i),
+      "dont" => mentions(texts, /\bdon['’]?t\b/i),
+      "wait" => mentions(texts, /\bwait\b/i),
+      "actually" => mentions(texts, /\bactually\b/i),
+      "why" => mentions(texts, /\bwhy\b/i)
+    },
+    "typos" => ranked(texts.flat_map { |text| text.downcase.scan(TYPO_PATTERN) }, 5)
+  }
+end
+
+# A word that the person typed once or twice can be a secret pasted by mistake.
+def habits(items)
+  counts = tally(items)
+  items.select { |item| counts[item] >= TIMES_THAT_MAKE_A_HABIT }
+end
+
+def word(token)
+  without_punctuation = token.sub(TRAILING_PUNCTUATION, "")
+  without_punctuation if without_punctuation.match?(WORD)
+end
+
+def mentions(texts, pattern)
+  texts.count { |text| text.match?(pattern) }
+end
+
+def setup(claude_dir)
+  memories = Dir.glob(File.join(claude_dir, "projects", "*", "memory", "*.md"))
+    .reject { |path| File.basename(path) == "MEMORY.md" }
+  memories_by_type = tally(memories.map { |path| memory_type(path) })
+
+  {
+    "memories" => {
+      "total" => memories.size,
+      "feedback" => memories_by_type["feedback"],
+      "project" => memories_by_type["project"],
+      "reference" => memories_by_type["reference"],
+      "user" => memories_by_type["user"]
+    },
+    "skills" => Dir.glob(File.join(claude_dir, "skills", "*", "SKILL.md")).size,
+    "rules_lines" => rules_lines(File.join(claude_dir, "CLAUDE.md")),
+    "hooks" => hooks(File.join(claude_dir, "settings.json"))
+  }
+end
+
+def memory_type(path)
+  frontmatter = File.read(path)[/\A---\n(.*?)\n---/m, 1].to_s
+  frontmatter[/^\s*type:\s*(\w+)/, 1]
+end
+
+# A line that starts with `@` imports a file only when that file exists;
+# `@types/node` at the start of a line is plain text.
+def rules_lines(path, counted_paths = [])
+  return 0 if counted_paths.include?(path) || !File.file?(path)
+
+  counted_paths << path
+  lines = File.readlines(path)
+  imports = lines.map { |line| line[/\A@(\S+)\s*\z/, 1] }.compact
+  lines.size + imports.sum { |import| rules_lines(File.expand_path(import, File.dirname(path)), counted_paths) }
+end
+
+def hooks(settings_path)
+  return 0 unless File.exist?(settings_path)
+
+  matchers = JSON.parse(File.read(settings_path)).fetch("hooks", {}).values.flatten
+  matchers.sum { |matcher| matcher["hooks"].size }
+end
+
+def read_assistant_events(claude_dir, year)
+  # A resumed session links to the subagent transcripts of the session it continues.
+  transcripts = Dir.glob(File.join(claude_dir, "projects", "**", "*.jsonl"))
+    .reject { |transcript| File.symlink?(transcript) }
+  events = transcripts.flat_map do |transcript|
+    File.foreach(transcript).map { |line| assistant_event(line) }.compact
+  end
+  events.select { |event| event.time.year == year }
+end
+
+def assistant_event(line)
+  event = parse_line(line)
+  return if event.nil? || event["type"] != "assistant" || event["message"]["model"] == "<synthetic>"
+
+  message = event["message"]
+
+  tool_uses = message["content"].select { |block| block["type"] == "tool_use" }
+  AssistantEvent.new(
+    Time.iso8601(event["timestamp"]).localtime,
+    message["id"],
+    message["model"],
+    message["usage"],
+    tool_uses.map { |block| ToolCall.new(block["id"], block["name"], block["input"]["skill"]) }
+  )
+end
+
+def tools(assistant_events)
+  return nil if assistant_events.empty?
+
+  times = assistant_events.map(&:time)
+  # A resumed session starts with a copy of the events of the session it continues.
+  tool_calls = assistant_events.flat_map(&:tool_calls).uniq(&:id)
+  skill_calls = tool_calls.select { |tool_call| tool_call.name == "Skill" }
+
+  {
+    "from" => date(times.min),
+    "to" => date(times.max),
+    "total_calls" => tool_calls.size,
+    "top" => ranked(tool_calls.map(&:name), 10),
+    "skills" => ranked(skill_calls.map(&:skill).compact, 10),
+    "subagents" => tool_calls.count { |tool_call| tool_call.name == "Agent" }
+  }
+end
+
+def models(assistant_events)
+  return nil if assistant_events.empty?
+
+  # One assistant message is written as several events, each with the same id and usage.
+  turns = assistant_events.uniq(&:message_id)
+  turns_by_model = turns.group_by(&:model).sort_by { |name, model_turns| [-model_turns.size, name] }
+  top = turns_by_model.map do |name, model_turns|
+    usages = model_turns.map(&:usage)
+    cache_write = usages.sum { |usage| usage["cache_creation_input_tokens"] }
+    cache_write_1h = usages.sum { |usage| usage.dig("cache_creation", "ephemeral_1h_input_tokens").to_i }
+    {
+      "name" => name,
+      "share" => (model_turns.size.to_f / turns.size).round(3),
+      "input" => usages.sum { |usage| usage["input_tokens"] },
+      "output" => usages.sum { |usage| usage["output_tokens"] },
+      "cache_read" => usages.sum { |usage| usage["cache_read_input_tokens"] },
+      "cache_write_5m" => cache_write - cache_write_1h,
+      "cache_write_1h" => cache_write_1h
+    }
+  end
+  output = top.sum { |model| model["output"] }
+  cache_read = top.sum { |model| model["cache_read"] }
+  input = top.sum { |model| model["input"] + model["cache_write_5m"] + model["cache_write_1h"] }
+
+  {
+    "top" => top,
+    "tokens" => { "total" => input + output + cache_read, "output" => output, "cache_read" => cache_read }
+  }
+end
+
+def read_commits(project_paths, year)
+  repositories = project_paths.map { |path| repository_root(path) }.compact.uniq
+  commits = repositories.flat_map { |repository| repository_commits(repository, year) }.uniq(&:sha)
+  # A rebase or an amend gives a copy of a commit with the same author time and subject.
+  commits.uniq { |commit| [commit.repository, commit.authored_at, commit.subject] }
+end
+
+def repository_root(path)
+  common_dir, status = Open3.capture2("git", "-C", path, "rev-parse", "--git-common-dir", err: File::NULL)
+  File.dirname(File.expand_path(common_dir.strip, path)) if status.success?
+end
+
+def repository_commits(repository, year)
+  email, = Open3.capture2("git", "-C", repository, "config", "user.email")
+  return [] if email.strip.empty?
+
+  log, = Open3.capture2(
+    "git", "-C", repository, "log", "--branches", "--remotes", "--no-merges", "--no-show-signature",
+    "--fixed-strings", "--author=<#{email.strip}>",
+    "--date=format-local:%Y-%m-%d", "--format=%x00%H%x09%at%x09%ad%x09%s", "--numstat"
+  )
+  commits = log.force_encoding("UTF-8").scrub.split("\0").drop(1).map do |entry|
+    header, *file_stats = entry.split("\n")
+    sha, authored_at, date, subject = header.split("\t", 4)
+    Commit.new(
+      sha,
+      authored_at,
+      date,
+      subject.to_s,
+      file_stats.sum { |file_stat| file_stat.split("\t")[0].to_i },
+      file_stats.sum { |file_stat| file_stat.split("\t")[1].to_i },
+      repository
+    )
+  end
+  # A squash merge on GitHub copies the branch commit to main as "Subject (#123)".
+  squashed_subjects = commits.map { |commit| commit.subject[/\A(.+) \(#\d+\)\z/, 1] }.compact
+  commits.select { |commit| commit.date.start_with?(year.to_s) && !squashed_subjects.include?(commit.subject) }
+end
+
+def git(commits)
+  return nil if commits.empty?
+
+  top_repositories = ranked(commits.map(&:repository), 5)
+  busiest_date, busiest_count = tally(commits.map(&:date)).max_by { |_date, count| count }
+  first_words = commits.map { |commit| word(commit.subject[/\S+/].to_s) }.compact
+
+  {
+    "commits" => commits.size,
+    "repos" => commits.map(&:repository).uniq.size,
+    "top_repos" => top_repositories.map { |entry| entry.merge("name" => File.basename(entry["name"])) },
+    "busiest_day" => { "date" => busiest_date, "commits" => busiest_count },
+    "subject_first_words" => ranked(first_words, 10),
+    "lines_added" => commits.sum(&:lines_added),
+    "lines_deleted" => commits.sum(&:lines_deleted)
+  }
+end
+
+def tally(items)
+  items.each_with_object(Hash.new(0)) { |item, counts| counts[item] += 1 }
+end
+
+def ranked(items, limit)
+  top = tally(items).sort_by { |name, count| [-count, name] }.first(limit)
+  top.map { |name, count| { "name" => name, "count" => count } }
+end
+
+def date(time)
+  time.strftime("%Y-%m-%d")
+end
+
+main
