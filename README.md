@@ -10,6 +10,8 @@ Your year with Claude Code, as a set of slides.
 
 You need Ruby 2.6 or later. The script uses no gems.
 
+The script reads the files that Claude Code writes on your computer. It is tested with Claude Code in the terminal only. It cannot see chats on claude.ai or Claude Code sessions on the web, because those are not on your computer. The desktop app is not tested: the script needs `~/.claude/history.jsonl`, and stops with "No prompts found" without it.
+
 ```sh
 git clone https://github.com/thoughtbot/claude-wrapped.git
 cd claude-wrapped
